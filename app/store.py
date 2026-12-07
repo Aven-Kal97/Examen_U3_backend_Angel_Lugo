@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 from threading import RLock
 
+from .errors import ValidationError
 from .models import Account, Session, Transaction, TransactionType
 
 
@@ -155,16 +156,24 @@ class Store:
         idempotency_key: str,
     ) -> Transaction:
         with self._lock:
-            # TODO EXAMEN 3 — IDEMPOTENCIA
-            # Este método ignora la llave y siempre inserta otra transacción.
-            # Debe:
-            #   1. devolver la transacción existente si llave y datos coinciden;
-            #   2. rechazar la llave si ya se usó con datos diferentes;
-            #   3. comprobar y crear dentro de esta misma sección crítica.
-            # Los datos que identifican la operación son cuenta, fecha, tipo e
-            # importe normalizado. Lanza ValidationError importada desde
-            # app.errors: un ValueError no llega al cliente. El mensaje debe
-            # contener la frase "otros datos".
+            account = self.get_account(account_id)
+            if account is None:
+                raise ValidationError("Cuenta no disponible")
+            company_accounts = {
+                item.id for item in self.accounts if item.company_id == account.company_id
+            }
+            for existing in self.transactions:
+                if existing.idempotency_key != idempotency_key or existing.account_id not in company_accounts:
+                    continue
+                if (
+                    existing.account_id == account_id
+                    and existing.transaction_date == transaction_date
+                    and existing.transaction_type == transaction_type
+                    and existing.amount == amount
+                ):
+                    return replace(existing)
+                raise ValidationError("La llave ya fue utilizada con otros datos")
+
             transaction = Transaction(
                 id=f"tx-{self._next_transaction}",
                 account_id=account_id,
